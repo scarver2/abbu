@@ -90,7 +90,7 @@ Notable columns in `ZABCDRECORD`:
 | Column                   | Description              |
 |--------------------------|--------------------------|
 | `Z_PK`                   | Primary key              |
-| `Z_ENT`                  | Entity type (14=contact) |
+| `Z_ENT`                  | Entity number; resolved through `Z_PRIMARYKEY` (see below) |
 | `ZFIRSTNAME`             | First name               |
 | `ZLASTNAME`              | Last name                |
 | `ZNICKNAME`              | Nickname                 |
@@ -108,6 +108,42 @@ Notable columns in `ZABCDRECORD`:
 | `ZTEXTTONE`              | Text tone                |
 | `ZCREATIONDATE`          | Optional record creation timestamp |
 | `ZMODIFICATIONDATE`      | Optional record modification timestamp |
+
+### Entity resolution and the observed 2026 v22 layout
+
+`ZABCDRECORD` holds more than contact cards. ABBU resolves which `Z_ENT` values are
+contacts from the Core Data `Z_PRIMARYKEY` table: the entity named `ABCDContact` and
+every entity whose `Z_SUPER` chain leads to it (observed: `ABCDSubscribedContact`).
+Databases without that table, or without an `ABCDContact` row, keep the legacy
+`Z_ENT != 15` filter that the original synthetic fixture exercises.
+
+A macOS AddressBook-v22 store inspected read-only on 2026-12-07 (schema and aggregate
+counts only, no values recorded) showed these differences from the legacy fixture:
+
+| Observation | Legacy fixture | Observed 2026 v22 store |
+|-------------|----------------|-------------------------|
+| Contact entity | `14` | `ABCDContact` = `22`; `ABCDInfo` (`24`) and `CNCDContainer` (`25`) rows are not cards |
+| Group membership | `Z_ABCDCONTACTGROUP (Z_CONTACT, Z_GROUP)` | `Z_22PARENTGROUPS (Z_22CONTACTS, Z_19PARENTGROUPS1)`; every join row linked a contact entity to a group entity |
+| Group name | `ZFIRSTNAME` | `ZNAME` (`ZFIRSTNAME` empty on every group row) |
+| Messaging service | `ZABCDMESSAGINGADDRESS.ZSERVICENAME` | `ZABCDMESSAGINGADDRESS.ZSERVICE` |
+| Birthday | labelled `ZABCDDATECOMPONENTS` row | `ZABCDRECORD.ZBIRTHDAY` + `ZBIRTHDAYYEAR` |
+| Date components | `ZOWNER`, `ZLABEL` | no `ZOWNER` or `ZLABEL`; links by `ZCONTACT` |
+
+The entity-numbered membership join is resolved from `Z_PRIMARYKEY`: table
+`Z_<contact>PARENTGROUPS`, contact column `Z_<contact>CONTACTS`, and the group column
+`Z_<group>PARENTGROUPS` with any numeric suffix. `Z_ABCDCONTACTGROUP` is preferred when
+present. Group names read `ZNAME`, falling back to `ZFIRSTNAME`.
+
+Every observed `ZBIRTHDAY` value was noon UTC in Apple absolute time. Where
+`ZBIRTHDAYYEAR` was not `1604` it equalled the UTC year of `ZBIRTHDAY`; where it was
+`1604`, `ZBIRTHDAY` also fell in 1604. ABBU therefore reads the UTC month and day and
+reports `year: nil` for `1604`, with `label: 'Birthday'` and `raw_label: nil` as the
+plist parser does. A labelled `ZABCDDATECOMPONENTS` birthday still takes precedence.
+`ZABCDCONTACTDATE` (anniversaries and custom dates in this layout) and
+`ZLUNARBIRTHDAYCOMPONENTS` are not yet parsed.
+
+`spec/support/schema_layout_fixtures.rb` builds deterministic synthetic `:legacy` and
+`:v22_observed` databases with these column names and entity numbers and invented values.
 
 ### Timestamp and source provenance
 
@@ -312,8 +348,10 @@ parser, source path, non-PII context, and a stable message. Required contact
 schema failures still raise because no evidence-backed contact record can be
 recovered safely.
 
-An absent optional SQLite table produces one diagnostic per database and table,
-regardless of contact count. ABBU does not place record identifiers or raw image
+An absent optional SQLite table, or a present one missing columns ABBU reads, produces
+one diagnostic per database and table, regardless of contact count. Column diagnostics
+use the message `Optional SQLite columns are unavailable` and name the missing columns in
+`context[:columns]`; the affected relationship is empty for every contact in that database. ABBU does not place record identifiers or raw image
 references in these schema- and image-level diagnostic contexts.
 
 Pass `strict: true` to `Abbu.open` or `--strict` to the CLI to raise
@@ -336,11 +374,11 @@ Contacts semantics. Unknown tables and columns must be reproduced in a sanitized
 or supported by documentation before ABBU uses them to populate contacts.
 
 Missing recognized tables and columns remain visible as diagnostic observations. The
-parser tolerates absent established email, phone, and postal-address tables by returning
-empty collections, while the schema report preserves the absence for compatibility
-research. If one of those tables exists but lacks an expected column, parsing raises the
-SQLite schema error instead of silently treating the contact as having no corresponding
-data. The core `ZABCDRECORD` table remains required for contact parsing.
+parser checks `PRAGMA table_info` before querying an optional relationship table. An
+absent table, or a present table missing a column ABBU reads, returns empty collections
+and records a `missing_optional_data` diagnostic (raised as `Abbu::ParseError` in strict
+mode) rather than an uncaught SQLite error. The core `ZABCDRECORD` table remains required
+for contact parsing.
 
 ### Labeled values
 
