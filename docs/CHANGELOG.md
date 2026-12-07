@@ -11,6 +11,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed — live AddressBook-v22 schema drift
+
+- `Abbu.open_live` and `abbu --live` no longer crash with `no such column: ZSERVICENAME`
+  on current macOS stores. Messaging services read `ZSERVICE` when `ZSERVICENAME` is absent.
+- Contact records are selected by resolving `ABCDContact` and its sub-entities from
+  `Z_PRIMARYKEY` instead of `Z_ENT != 15`, so non-card rows (for example `ABCDInfo`)
+  are no longer returned as nameless contacts. Stores without that table keep the old filter.
+- Group memberships resolve the entity-numbered `Z_<n>PARENTGROUPS` join and `ZNAME`
+  group names when `Z_ABCDCONTACTGROUP` is absent.
+- Birthdays fall back to `ZABCDRECORD.ZBIRTHDAY`/`ZBIRTHDAYYEAR`, with year `1604`
+  reported as `year: nil`.
+
+### Changed
+
+- A present optional SQLite table that lacks a column ABBU reads now records one
+  `missing_optional_data` diagnostic (`context[:columns]` names the columns) and yields
+  empty values, instead of raising `SQLite3::SQLException`. Strict mode raises
+  `Abbu::ParseError`.
+
 ### Release Tooling
 
 - Browser-initiated GitHub releases accept an exact approved version and commit,

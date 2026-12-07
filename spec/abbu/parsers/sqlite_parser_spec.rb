@@ -312,17 +312,38 @@ RSpec.describe Abbu::Parsers::SqliteParser do
       end
     end
 
-    it 'raises when a present optional table is missing an expected column' do
+    it 'records a diagnostic when a present optional table is missing an expected column' do
       Dir.mktmpdir do |dir|
         db_path = File.join(dir, 'AddressBook-v22.abcddb')
         db = SQLite3::Database.new(db_path)
         db.execute('CREATE TABLE ZABCDRECORD (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZFIRSTNAME TEXT)')
         db.execute('CREATE TABLE ZABCDEMAILADDRESS (ZOWNER INTEGER, ZADDRESSNORMALIZED TEXT)')
         db.execute("INSERT INTO ZABCDRECORD VALUES (1, 14, 'Ghost')")
+        db.execute("INSERT INTO ZABCDRECORD VALUES (2, 14, 'Phantom')")
         db.close
 
-        expect { described_class.new(db_path).contacts }
-          .to raise_error(SQLite3::SQLException, /ZLABEL/)
+        parser = described_class.new(db_path)
+
+        expect(parser.contacts.map(&:emails)).to eq([[], []])
+        expect(parser.diagnostics.map(&:to_h)).to include(
+          include(category: :missing_optional_data, message: 'Optional SQLite columns are unavailable',
+                  context: { table: 'ZABCDEMAILADDRESS', columns: ['ZLABEL'] })
+        )
+        expect(parser.diagnostics.count { |d| d.context[:table] == 'ZABCDEMAILADDRESS' }).to eq(1)
+      end
+    end
+
+    it 'raises for a missing optional column in strict mode' do
+      Dir.mktmpdir do |dir|
+        db_path = File.join(dir, 'AddressBook-v22.abcddb')
+        db = SQLite3::Database.new(db_path)
+        db.execute('CREATE TABLE ZABCDRECORD (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZFIRSTNAME TEXT)')
+        db.execute('CREATE TABLE ZABCDEMAILADDRESS (ZADDRESSNORMALIZED TEXT, ZLABEL TEXT)')
+        db.execute("INSERT INTO ZABCDRECORD VALUES (1, 14, 'Ghost')")
+        db.close
+
+        expect { described_class.new(db_path, strict: true).contacts }
+          .to raise_error(Abbu::ParseError, /Optional SQLite columns are unavailable/)
       end
     end
   end

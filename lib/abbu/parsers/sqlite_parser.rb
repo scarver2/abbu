@@ -7,11 +7,14 @@ require_relative '../diagnostic'
 require_relative '../parse_error'
 require_relative '../utils/label_normalizer'
 require_relative '../utils/source_descriptor'
+require_relative 'sqlite_schema'
 
 module Abbu
   module Parsers
     class SqliteParser # rubocop:disable Metrics/ClassLength
       APPLE_EPOCH_OFFSET = 978_307_200
+      # ZBIRTHDAYYEAR holds this placeholder when the birthday has no year.
+      YEARLESS_BIRTHDAY_YEAR = 1604
 
       # Column-name → attr_accessor mapping for flat fields on ZABCDRECORD
       RECORD_FIELD_MAP = {
@@ -38,9 +41,9 @@ module Abbu
         @readonly = readonly
         @root_path = root_path
         @diagnostics = diagnostics || []
-        @missing_optional_tables = {}
+        @missing_optional_data = {}
+        @schemas = {}
         @strict = strict
-        @table_presence = {}
       end
 
       def contacts
@@ -63,15 +66,16 @@ module Abbu
         @active_db_path = path
         db = SQLite3::Database.new(path.to_s, readonly: true)
         db.results_as_hash = true
-        statement = stream_statement(db)
-        statement.execute.each { |row| yield build_contact(db, row, path) }
+        predicate, binds = schema(db).contact_filter
+        statement = stream_statement(db, predicate)
+        statement.execute(*binds).each { |row| yield build_contact(db, row, path) }
       ensure
         statement&.close
         db&.close
       end
 
-      def stream_statement(db)
-        db.prepare('SELECT * FROM ZABCDRECORD WHERE Z_ENT != 15')
+      def stream_statement(db, predicate)
+        db.prepare("SELECT * FROM ZABCDRECORD WHERE #{predicate}")
       rescue SQLite3::Exception
         fail_required_schema(@active_db_path)
       end
@@ -86,30 +90,27 @@ module Abbu
       end
 
       def records(db)
-        # Exclude groups (typically Z_ENT = 15 in this schema version)
-        db.execute('SELECT * FROM ZABCDRECORD WHERE Z_ENT != 15')
+        predicate, binds = schema(db).contact_filter
+        db.execute("SELECT * FROM ZABCDRECORD WHERE #{predicate}", binds)
       rescue SQLite3::Exception
         fail_required_schema(@active_db_path)
       end
 
       def emails_for(db, record_id)
-        query = 'SELECT ZADDRESSNORMALIZED, ZLABEL FROM ZABCDEMAILADDRESS WHERE ZOWNER = ?'
-        optional_rows(db, record_id, 'ZABCDEMAILADDRESS', query).map do |row|
+        optional_rows(db, record_id, 'ZABCDEMAILADDRESS', 'ZOWNER', %w[ZADDRESSNORMALIZED ZLABEL]).map do |row|
           { address: row['ZADDRESSNORMALIZED'], **label_fields(row['ZLABEL']) }
         end
       end
 
       def phones_for(db, record_id)
-        query = 'SELECT ZFULLNUMBER, ZLABEL FROM ZABCDPHONENUMBER WHERE ZOWNER = ?'
-        optional_rows(db, record_id, 'ZABCDPHONENUMBER', query).map do |row|
+        optional_rows(db, record_id, 'ZABCDPHONENUMBER', 'ZOWNER', %w[ZFULLNUMBER ZLABEL]).map do |row|
           { number: row['ZFULLNUMBER'], **label_fields(row['ZLABEL']) }
         end
       end
 
       def addresses_for(db, record_id) # rubocop:disable Metrics/MethodLength
-        query = 'SELECT ZSTREET, ZCITY, ZSTATE, ZZIPCODE, ZCOUNTRYNAME, ZLABEL ' \
-                'FROM ZABCDPOSTALADDRESS WHERE ZOWNER = ?'
-        optional_rows(db, record_id, 'ZABCDPOSTALADDRESS', query).map do |row|
+        columns = %w[ZSTREET ZCITY ZSTATE ZZIPCODE ZCOUNTRYNAME ZLABEL]
+        optional_rows(db, record_id, 'ZABCDPOSTALADDRESS', 'ZOWNER', columns).map do |row|
           {
             street: row['ZSTREET'],
             city: row['ZCITY'],
@@ -121,84 +122,101 @@ module Abbu
         end
       end
 
-      def table_exists?(db, table_name)
-        key = [@active_db_path.to_s, table_name]
-        @table_presence.fetch(key) do
-          @table_presence[key] = db.table_info(table_name).any?
-        end
+      def schema(db)
+        @schemas[@active_db_path.to_s] ||= SqliteSchema.new(db)
       end
 
       def groups_for(db, record_id)
-        query = <<-SQL
-          SELECT g.Z_PK, g.ZFIRSTNAME
-          FROM Z_ABCDCONTACTGROUP j
-          JOIN ZABCDRECORD g ON j.Z_GROUP = g.Z_PK
-          WHERE j.Z_CONTACT = ?
-        SQL
-        optional_rows(db, record_id, 'Z_ABCDCONTACTGROUP', query).map do |row|
-          { record_id: row['Z_PK'], name: row['ZFIRSTNAME'] }
-        end
+        join = schema(db).membership
+        return missing_optional_data(SqliteSchema::LEGACY_MEMBERSHIP[:table]) unless join
+
+        query = "SELECT g.Z_PK, #{group_name_expression(db)} AS NAME FROM #{join[:table]} j " \
+                "JOIN ZABCDRECORD g ON j.#{join[:group]} = g.Z_PK WHERE j.#{join[:contact]} = ?"
+        db.execute(query, record_id).map { |row| { record_id: row['Z_PK'], name: row['NAME'] } }
+      end
+
+      # Legacy fixtures name groups in ZFIRSTNAME; observed v22 group records use ZNAME.
+      def group_name_expression(db)
+        names = %w[ZNAME ZFIRSTNAME].select { |column| schema(db).column?('ZABCDRECORD', column) }
+        return 'NULL' if names.empty?
+
+        names.length == 1 ? "g.#{names.first}" : "COALESCE(#{names.map { |name| "g.#{name}" }.join(', ')})"
       end
 
       def urls_for(db, record_id)
-        query = 'SELECT ZURL, ZLABEL FROM ZABCDURLADDRESS WHERE ZOWNER = ?'
-        optional_rows(db, record_id, 'ZABCDURLADDRESS', query).map do |row|
+        optional_rows(db, record_id, 'ZABCDURLADDRESS', 'ZOWNER', %w[ZURL ZLABEL]).map do |row|
           { url: row['ZURL'], **label_fields(row['ZLABEL']) }
         end
       end
 
       def notes_for(db, record_id)
-        query = 'SELECT ZTEXT FROM ZABCDNOTE WHERE ZCONTACT = ?'
-        optional_rows(db, record_id, 'ZABCDNOTE', query).filter_map { |row| row['ZTEXT'] }
+        optional_rows(db, record_id, 'ZABCDNOTE', 'ZCONTACT', %w[ZTEXT]).filter_map { |row| row['ZTEXT'] }
       end
 
       def related_names_for(db, record_id)
-        query = 'SELECT ZNAME, ZLABEL FROM ZABCDRELATEDNAME WHERE ZOWNER = ?'
-        optional_rows(db, record_id, 'ZABCDRELATEDNAME', query).map do |row|
+        optional_rows(db, record_id, 'ZABCDRELATEDNAME', 'ZOWNER', %w[ZNAME ZLABEL]).map do |row|
           { name: row['ZNAME'], **label_fields(row['ZLABEL']) }
         end
       end
 
       def social_profiles_for(db, record_id)
-        query = 'SELECT ZSERVICENAME, ZUSERNAME FROM ZABCDSOCIALPROFILE WHERE ZOWNER = ?'
-        optional_rows(db, record_id, 'ZABCDSOCIALPROFILE', query).map do |row|
+        optional_rows(db, record_id, 'ZABCDSOCIALPROFILE', 'ZOWNER', %w[ZSERVICENAME ZUSERNAME]).map do |row|
           { service: row['ZSERVICENAME'], username: row['ZUSERNAME'] }
         end
       end
 
       def dates_for(db, record_id)
-        query = 'SELECT ZYEAR, ZMONTH, ZDAY, ZLABEL FROM ZABCDDATECOMPONENTS WHERE ZOWNER = ?'
-        optional_rows(db, record_id, 'ZABCDDATECOMPONENTS', query).map { |row| date_from(row) }
+        columns = %w[ZYEAR ZMONTH ZDAY ZLABEL]
+        optional_rows(db, record_id, 'ZABCDDATECOMPONENTS', 'ZOWNER', columns).map { |row| date_from(row) }
       end
 
+      # Older stores name the messaging service ZSERVICENAME; observed v22 stores use ZSERVICE.
       def instant_messages_for(db, record_id)
-        query = 'SELECT ZADDRESS, ZLABEL, ZSERVICENAME FROM ZABCDMESSAGINGADDRESS WHERE ZOWNER = ?'
-        optional_rows(db, record_id, 'ZABCDMESSAGINGADDRESS', query).map do |row|
+        columns = ['ZADDRESS', 'ZLABEL', %w[ZSERVICENAME ZSERVICE]]
+        optional_rows(db, record_id, 'ZABCDMESSAGINGADDRESS', 'ZOWNER', columns).map do |row|
           { address: row['ZADDRESS'], service: row['ZSERVICENAME'], **label_fields(row['ZLABEL']) }
         end
       end
 
-      def optional_rows(db, record_id, table, query)
-        return missing_optional_table(table) unless table_exists?(db, table)
+      # Each column is a name or a list of accepted spellings; rows are keyed by
+      # the first spelling. An absent table or columns yield one diagnostic each.
+      def optional_rows(db, record_id, table, owner, columns)
+        return missing_optional_data(table) unless schema(db).table?(table)
 
-        db.execute(query, record_id)
+        selected = columns.map { |names| select_column(db, table, Array(names)) }
+        missing = missing_columns(db, table, owner, columns, selected)
+        return missing_optional_data(table, missing) unless missing.empty?
+
+        db.execute("SELECT #{selected.join(', ')} FROM #{table} WHERE #{owner} = ?", record_id)
       end
 
-      def missing_optional_table(table)
+      def select_column(db, table, names)
+        found = names.find { |name| schema(db).column?(table, name) }
+        return unless found
+
+        found == names.first ? found : "#{found} AS #{names.first}"
+      end
+
+      def missing_columns(db, table, owner, columns, selected)
+        missing = columns.zip(selected).filter_map { |names, found| Array(names).first unless found }
+        schema(db).column?(table, owner) ? missing : [owner, *missing]
+      end
+
+      def missing_optional_data(table, columns = nil)
         key = [@active_db_path.to_s, table]
-        return [] if @missing_optional_tables[key]
+        return [] if @missing_optional_data[key]
 
-        @missing_optional_tables[key] = true
-        recover(optional_diagnostic(table), fallback: [])
+        @missing_optional_data[key] = true
+        recover(optional_diagnostic(table, columns), fallback: [])
       end
 
-      def optional_diagnostic(table)
+      def optional_diagnostic(table, columns)
         Diagnostic.new(
           category: :missing_optional_data,
-          message: 'Optional SQLite table is unavailable',
+          message: columns ? 'Optional SQLite columns are unavailable' : 'Optional SQLite table is unavailable',
           parser: :sqlite,
           source: @active_db_path,
-          context: { table: table }.freeze
+          context: (columns ? { table: table, columns: columns.freeze } : { table: table }).freeze
         )
       end
 
@@ -218,6 +236,7 @@ module Abbu
         contact = Contact.new
         assign_flat_fields(contact, row)
         assign_relational_fields(contact, db, row['Z_PK'])
+        contact.birthday ||= record_birthday(row)
         assign_metadata(contact, row, db_path)
         contact
       end
@@ -241,6 +260,17 @@ module Abbu
         Time.at(Float(value) + APPLE_EPOCH_OFFSET).utc
       rescue ArgumentError, RangeError, TypeError
         nil
+      end
+
+      # Observed v22 stores keep the birthday on the record as Apple absolute
+      # time at noon UTC, with ZBIRTHDAYYEAR 1604 marking a yearless birthday.
+      def record_birthday(row)
+        time = apple_time(row['ZBIRTHDAY'])
+        return unless time
+
+        year = row['ZBIRTHDAYYEAR'] || time.year
+        { year: (year unless year == YEARLESS_BIRTHDAY_YEAR), month: time.month, day: time.day,
+          label: 'Birthday', raw_label: nil }
       end
 
       def label_fields(raw_label)
