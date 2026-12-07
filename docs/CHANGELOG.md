@@ -11,6 +11,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — v22 contact dates
+
+- Labelled dates in the observed v22 `ZABCDCONTACTDATE` table (anniversaries and custom
+  labels) populate `Contact#dates` and `Contact#anniversary`, keeping the exact Apple
+  label as `raw_label`. Year `1604` is reported as `year: nil`.
+
 ### Fixed — live AddressBook-v22 schema drift
 
 - `Abbu.open_live` and `abbu --live` no longer crash with `no such column: ZSERVICENAME`
