@@ -3,6 +3,7 @@
 
 require 'digest'
 require 'fileutils'
+require 'stringio'
 require 'tmpdir'
 
 require_relative '../../support/schema_layout_fixtures'
@@ -57,7 +58,38 @@ RSpec.describe Abbu::Parsers::SqliteParser do
 
         expect(ada.birthday).to eq({ year: 1990, month: 3, day: 14, label: 'Birthday', raw_label: nil })
         expect(bea.birthday).to eq({ year: nil, month: 7, day: 4, label: 'Birthday', raw_label: nil })
-        expect(ada.dates).to eq([])
+      end
+    end
+
+    it 'reads labelled ZABCDCONTACTDATE rows into dates and the anniversary' do
+      with_store(:v22_observed) do |dir, _db_path|
+        ada, bea = Abbu.open_live(dir).contacts
+        anniversary = { year: 2015, month: 6, day: 20, label: 'Anniversary', raw_label: '_$!<Anniversary>!$_' }
+
+        expect(ada.dates).to eq([anniversary])
+        expect(ada.anniversary).to eq(anniversary)
+        expect(bea.dates).to eq([{ year: nil, month: 9, day: 1, label: 'First Met', raw_label: 'First Met' }])
+        expect(bea.anniversary).to be_nil
+      end
+    end
+
+    it 'records a diagnostic when ZABCDCONTACTDATE lacks a column it reads' do
+      with_store(:v22_observed) do |dir, db_path|
+        SQLite3::Database.new(db_path) { |db| db.execute('ALTER TABLE ZABCDCONTACTDATE DROP COLUMN ZDATE') }
+        store = Abbu.open_live(dir)
+
+        expect(store.contacts.map(&:dates)).to eq([[], []])
+        expect(store.diagnostics.map { |d| d.context[:columns] }).to include(['ZDATE'])
+      end
+    end
+
+    it 'round-trips the observed anniversary label through vCard export' do
+      with_store(:v22_observed) do |dir, _db_path|
+        io = StringIO.new
+        Abbu::Exporters::VcardExporter.new(Abbu.open_live(dir).contacts.first(1)).write_to(io)
+
+        expect(io.string).to match(/X-ABDATE.*:2015-06-20/)
+        expect(io.string).to include('_$!<Anniversary>!$_')
       end
     end
 

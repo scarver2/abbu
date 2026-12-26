@@ -13,8 +13,8 @@ module Abbu
   module Parsers
     class SqliteParser # rubocop:disable Metrics/ClassLength
       APPLE_EPOCH_OFFSET = 978_307_200
-      # ZBIRTHDAYYEAR holds this placeholder when the birthday has no year.
-      YEARLESS_BIRTHDAY_YEAR = 1604
+      # ZBIRTHDAYYEAR and ZDATEYEAR hold this placeholder when a date has no year.
+      YEARLESS_YEAR = 1604
 
       # Column-name → attr_accessor mapping for flat fields on ZABCDRECORD
       RECORD_FIELD_MAP = {
@@ -170,6 +170,18 @@ module Abbu
         optional_rows(db, record_id, 'ZABCDDATECOMPONENTS', 'ZOWNER', columns).map { |row| date_from(row) }
       end
 
+      # Observed v22 stores keep labelled dates (for example anniversaries) in
+      # ZABCDCONTACTDATE as Apple absolute time at noon UTC. Older layouts have
+      # no such table, so its absence is not a diagnostic.
+      def contact_dates_for(db, record_id)
+        return [] unless schema(db).table?('ZABCDCONTACTDATE')
+
+        columns = %w[ZDATE ZDATEYEAR ZLABEL]
+        optional_rows(db, record_id, 'ZABCDCONTACTDATE', 'ZOWNER', columns).filter_map do |row|
+          apple_date(row['ZDATE'], row['ZDATEYEAR'], **label_fields(row['ZLABEL']))
+        end
+      end
+
       # Older stores name the messaging service ZSERVICENAME; observed v22 stores use ZSERVICE.
       def instant_messages_for(db, record_id)
         columns = ['ZADDRESS', 'ZLABEL', %w[ZSERVICENAME ZSERVICE]]
@@ -265,12 +277,18 @@ module Abbu
       # Observed v22 stores keep the birthday on the record as Apple absolute
       # time at noon UTC, with ZBIRTHDAYYEAR 1604 marking a yearless birthday.
       def record_birthday(row)
-        time = apple_time(row['ZBIRTHDAY'])
+        apple_date(row['ZBIRTHDAY'], row['ZBIRTHDAYYEAR'], label: 'Birthday', raw_label: nil)
+      end
+
+      # Reads the UTC calendar day of a noon-UTC Apple timestamp; a separate
+      # year column of 1604 marks a date without a year.
+      def apple_date(seconds, year_value, label:, raw_label:)
+        time = apple_time(seconds)
         return unless time
 
-        year = row['ZBIRTHDAYYEAR'] || time.year
-        { year: (year unless year == YEARLESS_BIRTHDAY_YEAR), month: time.month, day: time.day,
-          label: 'Birthday', raw_label: nil }
+        year = year_value || time.year
+        { year: (year unless year == YEARLESS_YEAR), month: time.month, day: time.day,
+          label: label, raw_label: raw_label }
       end
 
       def label_fields(raw_label)
@@ -302,7 +320,7 @@ module Abbu
         contact.social_profiles  = social_profiles_for(db, record_id)
         contact.instant_messages = instant_messages_for(db, record_id)
 
-        all_dates = dates_for(db, record_id)
+        all_dates = dates_for(db, record_id) + contact_dates_for(db, record_id)
         contact.dates = all_dates
         contact.birthday    = all_dates.find { |d| d[:label] == 'Birthday' }
         contact.anniversary = all_dates.find { |d| d[:label] == 'Anniversary' }

@@ -128,6 +128,7 @@ counts only, no values recorded) showed these differences from the legacy fixtur
 | Messaging service | `ZABCDMESSAGINGADDRESS.ZSERVICENAME` | `ZABCDMESSAGINGADDRESS.ZSERVICE` |
 | Birthday | labelled `ZABCDDATECOMPONENTS` row | `ZABCDRECORD.ZBIRTHDAY` + `ZBIRTHDAYYEAR` |
 | Date components | `ZOWNER`, `ZLABEL` | no `ZOWNER` or `ZLABEL`; links by `ZCONTACT` |
+| Labelled dates (anniversary, custom) | labelled `ZABCDDATECOMPONENTS` rows | `ZABCDCONTACTDATE (ZOWNER, ZDATE, ZDATEYEAR, ZLABEL)` |
 
 The entity-numbered membership join is resolved from `Z_PRIMARYKEY`: table
 `Z_<contact>PARENTGROUPS`, contact column `Z_<contact>CONTACTS`, and the group column
@@ -139,7 +140,16 @@ Every observed `ZBIRTHDAY` value was noon UTC in Apple absolute time. Where
 `1604`, `ZBIRTHDAY` also fell in 1604. ABBU therefore reads the UTC month and day and
 reports `year: nil` for `1604`, with `label: 'Birthday'` and `raw_label: nil` as the
 plist parser does. A labelled `ZABCDDATECOMPONENTS` birthday still takes precedence.
-`ZABCDCONTACTDATE` (anniversaries and custom dates in this layout) and
+
+`ZABCDCONTACTDATE` rows were all `ABCDContactDate` entities owned through `ZOWNER` by
+`ABCDContact` records. Every observed `ZDATE` was noon UTC; `ZDATEYEAR` either equalled
+the UTC year of `ZDATE` or was `1604` with `ZDATE` also in 1604. Labels were either the
+Apple `_$!<Anniversary>!$_` token or custom text. ABBU appends these rows to
+`Contact#dates` with the same month/day/year rule as the birthday, keeps the exact
+`ZLABEL` as `raw_label`, and selects `Contact#anniversary` by normalized label as before.
+Rows with no `ZDATE` are skipped. A database without the table is not a diagnostic,
+because older layouts never had it; a present table missing `ZDATE`, `ZDATEYEAR`,
+`ZLABEL` or `ZOWNER` records the usual column diagnostic. `ZDATEYEARLESS` and
 `ZLUNARBIRTHDAYCOMPONENTS` are not yet parsed.
 
 `spec/support/schema_layout_fixtures.rb` builds deterministic synthetic `:legacy` and

@@ -16,7 +16,9 @@ require 'sqlite3'
 # not cards. Memberships are in Z_22PARENTGROUPS, group names in ZNAME, the
 # messaging service in ZSERVICE, and the birthday on the record as Apple
 # absolute time at noon UTC with ZBIRTHDAYYEAR 1604 meaning "no year".
-# ZABCDDATECOMPONENTS has no ZOWNER or ZLABEL column in this layout.
+# ZABCDDATECOMPONENTS has no ZOWNER or ZLABEL column in this layout; labelled
+# dates such as anniversaries are ZABCDCONTACTDATE rows owned through ZOWNER,
+# stored the same way as the birthday with ZDATEYEAR 1604 meaning "no year".
 module SchemaLayoutFixtures
   APPLE_EPOCH = Time.utc(2001, 1, 1)
 
@@ -73,6 +75,8 @@ module SchemaLayoutFixtures
     create(db, 'ZABCDDATECOMPONENTS', %w[Z_PK Z_ENT Z_OPT ZDAY ZERA ZIOSLEGACYIDENTIFIER ZISLEAPMONTH
                                          ZMONTH ZYEAR ZCONTACT Z22_CONTACT ZCALENDARIDENTIFIER ZUNIQUEID])
     create(db, 'Z_18PARENTGROUPS', %w[Z_18CHILDGROUPS Z_19PARENTGROUPS])
+    create(db, 'ZABCDCONTACTDATE', %w[Z_PK Z_ENT Z_OPT ZDATEYEAR ZIOSLEGACYIDENTIFIER ZISPRIMARY ZISPRIVATE
+                                      ZORDERINGINDEX ZOWNER Z22_OWNER ZDATE ZDATEYEARLESS ZLABEL ZUNIQUEID])
     create(db, 'Z_22PARENTGROUPS', %w[Z_22CONTACTS Z_19PARENTGROUPS1])
   end
 
@@ -87,7 +91,17 @@ module SchemaLayoutFixtures
     db.execute("INSERT INTO ZABCDMESSAGINGADDRESS VALUES (1, 1, 1, 'iMessage', 'ada.example', '_$!<Home>!$_')")
     db.execute('INSERT INTO ZABCDDATECOMPONENTS (Z_PK, Z_ENT, ZDAY, ZMONTH, ZYEAR, ZCONTACT) ' \
                'VALUES (1, 8, 4, 2, 2001, 1)')
+    seed_contact_dates(db)
     db.execute('INSERT INTO Z_22PARENTGROUPS VALUES (1, 3)')
+  end
+
+  def self.seed_contact_dates(db)
+    [[1, 1, apple_noon(2015, 6, 20), 2015, '_$!<Anniversary>!$_'],
+     [2, 2, apple_noon(1604, 9, 1), 1604, 'First Met'],
+     [3, 2, nil, nil, '_$!<Other>!$_']].each do |row|
+      db.execute('INSERT INTO ZABCDCONTACTDATE (Z_PK, Z_ENT, ZOWNER, ZDATE, ZDATEYEAR, ZLABEL) ' \
+                 'VALUES (?, 4, ?, ?, ?, ?)', row)
+    end
   end
 
   def self.insert_record(db, record_id, entity, first: nil, last: nil, name: nil, birthday: nil, year: nil) # rubocop:disable Metrics/ParameterLists
