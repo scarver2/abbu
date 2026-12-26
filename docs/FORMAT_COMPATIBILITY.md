@@ -5,7 +5,7 @@
 Legacy support is a tested behavior, not a filename/version guess. The suite
 must keep the older supported shapes passing as newer fields and layouts are
 added. This matrix is run by ordinary `bin/spec` and therefore by every current
-CI Ruby job (3.3, 3.4, 4.0); it needs no macOS services or personal contacts.
+CI Ruby job (3.3, 3.4, 4.0, 4.1.0); it needs no macOS services or personal contacts.
 
 ## Evidence and scope
 

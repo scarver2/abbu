@@ -133,7 +133,7 @@ do not authorize tagging, merging, or publication; see [releasing](RELEASING.md)
   document migration and deprecation policy in release notes.
 - [ ] Verify parser → model → interchange preservation of raw labels, timestamps,
   source evidence and images, including malformed and unsupported cases.
-- [ ] Run supported Ruby CI (currently 3.3, 3.4, 4.0), 100% full-suite line coverage,
+- [ ] Run supported Ruby CI (currently 3.3, 3.4, 4.0, 4.1.0), 100% full-suite line coverage,
   lint, package inspection and isolated install against the candidate.
 - [ ] Publish an evidence matrix: Ruby/SQLite versions, OS, Contacts build, storage
   layout, archive/live mode, tested fields, fixture provenance and known gaps.

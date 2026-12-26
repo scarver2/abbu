@@ -504,7 +504,7 @@ late errors, including embedded-photo failures. See [streaming limits and benchm
 
 ## Ruby Compatibility
 
-`abbu` supports Ruby 3.3 and newer. CI exercises Ruby 3.3, 3.4, and 4.0;
+`abbu` supports Ruby 3.3 and newer. CI exercises Ruby 3.3, 3.4, 4.0, and 4.1.0;
 Ruby 3.3 is the compatibility floor and designated lint/tooling job.
 
 ## Development

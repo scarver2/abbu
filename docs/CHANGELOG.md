@@ -13,6 +13,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 Development version 0.19.0 is being prepared; no release tag or publication is implied.
 
+### Changed — Ruby compatibility
+
+- Added Ruby 4.1.0 to CI alongside Ruby 3.3, 3.4, and 4.0. Ruby 3.3 remains the minimum.
+
 ### Added — v22 contact dates
 
 - Labelled dates in the observed v22 `ZABCDCONTACTDATE` table (anniversaries and custom
