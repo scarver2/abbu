@@ -71,7 +71,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        ruby-version: ["3.3", "3.4", "4.0"]
+        ruby-version: ["3.3", "3.4", "4.0", "4.1.0"]
     env:
       SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.epoch }}
     steps:
@@ -79,7 +79,7 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: ${{ matrix.ruby-version }}
           bundler-cache: true
@@ -142,7 +142,7 @@ jobs:
           git fetch origin "refs/tags/v$VERSION"
           [[ "$(git rev-parse HEAD)" == "$COMMIT" ]]
           [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$COMMIT" ]]
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
