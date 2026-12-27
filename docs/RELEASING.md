@@ -30,7 +30,7 @@ is required for the browser-driven path.
    or abbreviated SHA is not. The workflow itself must be run from `main`.
 4. The run displays the version/SHA and verifies ancestry, version, dated
    changelog, and any existing tag. Specs, lint and package checks run on the
-   exact candidate across Ruby 3.3, 3.4 and 4.0 before a tag can be created.
+   exact candidate across Ruby 3.3, 3.4, 4.0 and 4.1.0 before a tag can be created.
 5. Approve **Authorize and tag exact candidate** in the protected environment.
    It creates only `vVERSION`, never moves a tag, and accepts a matching existing
    tag for recovery. Check the run's version and SHA before approving.
