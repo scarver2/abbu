@@ -113,7 +113,7 @@ RSpec.describe 'Release safety checks' do # rubocop:disable RSpec/DescribeClass 
     expect(jobs.fetch('release').fetch('permissions')).to eq('contents' => 'read', 'id-token' => 'write')
     expect(jobs.fetch('release').fetch('needs')).to contain_exactly('prepare', 'tag')
     expect(jobs.values_at('tag', 'release').map { |job| job.fetch('environment') }).to eq(%w[release release])
-    expect(jobs.fetch('verify').dig('strategy', 'matrix', 'ruby-version')).to eq(%w[3.3 3.4 4.0])
+    expect(jobs.fetch('verify').dig('strategy', 'matrix', 'ruby-version')).to eq(%w[3.3 3.4 4.0 4.1.0])
   end
 
   it 'keeps shell steps syntactically valid and manual execution on main' do
