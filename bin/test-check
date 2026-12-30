@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Regressions for bin/check toolchain selection and history coverage; never uses real secrets.
+set -euo pipefail
+source_check="$(cd "$(dirname "$0")" && pwd)/check"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+git init -q -b main "$tmp/repo"
+cd "$tmp/repo"
+git config user.name "Synthetic test"
+git config user.email "synthetic@example.invalid"
+git config commit.gpgsign false
+mkdir -p bin .github
+cp "$source_check" bin/check
+chmod +x bin/check
+
+# A custom test-only pattern avoids depending on default credential rules.
+# Write the marker in pieces so the checked-in test contains no matched value.
+cat > "$tmp/gitleaks.toml" <<'EOF'
+title = "Synthetic history regression"
+[[rules]]
+id = "synthetic-history-regression"
+description = "Noncredential history test marker"
+regex = '''CHECKTEST_[0-9]{12}'''
+EOF
+
+fail() {
+  echo "bin/test-check: $*" >&2
+  exit 1
+}
+
+expect() {
+  local wanted="$1" rc=0
+  shift
+  # Keep synthetic scanner settings out of fixture commits and their hooks.
+  env -u CHECK_BASE GITLEAKS_CONFIG="$tmp/gitleaks.toml" \
+    CHECK_SKIP="rubocop bundler-audit semgrep" \
+    "$@" > "$tmp/result" 2>&1 || rc=$?
+  if [[ "$rc" != "$wanted" ]]; then
+    cat "$tmp/result" >&2
+    fail "expected exit $wanted, got $rc"
+  fi
+}
+
+expect 0 bash -c 'cd .github && ../bin/check --help'
+grep -q 'CHECK_BASE' "$tmp/result" || fail "relative help is empty"
+
+# Simulate a local shell with mise available but not activated, then hosted
+# CI and a shell without mise. Stub only the Ruby tools; no network/install.
+mkdir -p "$tmp/fake-bin" "$tmp/fake-mise"
+for command in bash git dirname; do
+  ln -s "$(command -v "$command")" "$tmp/fake-bin/$command"
+done
+cat > "$tmp/fake-bin/bundle" <<'EOF'
+#!/usr/bin/env bash
+printf 'bundle %s\n' "$*" >> "$TOOLCHAIN_LOG"
+if [[ "${FAIL_RUBOCOP:-}" == true && "$*" == 'exec rubocop' ]]; then
+  exit 1
+fi
+EOF
+cat > "$tmp/fake-mise/mise" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1" == exec && "$2" == -- ]] || exit 99
+shift 2
+printf 'mise %s\n' "$*" >> "$TOOLCHAIN_LOG"
+exec "$@"
+EOF
+chmod +x "$tmp/fake-bin/bundle" "$tmp/fake-mise/mise"
+export TOOLCHAIN_LOG="$tmp/toolchain.log"
+with_mise="$tmp/fake-mise:$tmp/fake-bin"
+: > "$TOOLCHAIN_LOG"
+expect 0 env PATH="$with_mise" GITHUB_ACTIONS=false FAIL_RUBOCOP=false CHECK_SKIP="semgrep gitleaks" bin/check --full
+expected=$'mise bundle exec rubocop\nbundle exec rubocop\nmise bundle exec bundler-audit check --update\nbundle exec bundler-audit check --update'
+[[ "$(cat "$TOOLCHAIN_LOG")" == "$expected" ]] || fail "local Ruby checks did not use mise"
+: > "$TOOLCHAIN_LOG"
+expect 1 env PATH="$with_mise" GITHUB_ACTIONS=false FAIL_RUBOCOP=true CHECK_SKIP="semgrep gitleaks" bin/check --full
+[[ "$(cat "$TOOLCHAIN_LOG")" == "$expected" ]] || fail "local lint failure prevented audit"
+grep -q 'bin/check: failed: rubocop$' "$tmp/result" || fail "local failure not aggregated"
+expected=$'bundle exec rubocop\nbundle exec bundler-audit check --update'
+: > "$TOOLCHAIN_LOG"
+expect 0 env PATH="$with_mise" GITHUB_ACTIONS=true FAIL_RUBOCOP=false CHECK_SKIP="semgrep gitleaks" bin/check --full
+[[ "$(cat "$TOOLCHAIN_LOG")" == "$expected" ]] || fail "hosted CI did not preserve selected Ruby"
+: > "$TOOLCHAIN_LOG"
+expect 0 env PATH="$tmp/fake-bin" GITHUB_ACTIONS=false FAIL_RUBOCOP=false CHECK_SKIP="semgrep gitleaks" bin/check --full
+[[ "$(cat "$TOOLCHAIN_LOG")" == "$expected" ]] || fail "shell without mise did not use bundle"
+echo "bin/test-check: toolchain selection regressions passed"
+
+git add bin/check
+git commit -qm initial
+git branch side
+printf '%s\n' main > main.txt
+git add main.txt
+git commit -qm main
+main_parent="$(git rev-parse HEAD)"
+git checkout -q side
+printf '%s\n' side > side.txt
+git add side.txt
+git commit -qm side
+git checkout -q main
+expect 0 env CHECK_BASE="$main_parent" bin/check
+expect 0 bin/check --full
+
+# A marker introduced and removed on the side branch must still be scanned.
+# Delete the branch ref after merging so --all cannot mask --first-parent.
+git checkout -q side
+printf '%s%s\n' CHECKTEST_ 246813579024 > side-history-only.txt
+git add side-history-only.txt
+git commit -qm 'side history fixture'
+git rm -q side-history-only.txt
+git commit -qm 'remove side history fixture'
+git checkout -q main
+git merge --no-ff --no-commit side >/dev/null 2>&1
+printf '%s%s\n' CHECKTEST_ 123456789012 > merge-only.txt
+git add merge-only.txt
+git commit -qm 'merge resolution fixture'
+git branch -d side >/dev/null
+# Require a real scanner finding, not just an arbitrary tool error.
+expect 1 env CHECK_BASE="$main_parent" bin/check
+grep -q 'synthetic-history-regression' "$tmp/result" || fail "missing scanner finding in range scan"
+grep -q 'merge-only.txt' "$tmp/result" || fail "missing merge-resolution finding in range scan"
+grep -q 'side-history-only.txt' "$tmp/result" || fail "missing non-first-parent history finding in range scan"
+expect 1 bin/check --full
+grep -q 'synthetic-history-regression' "$tmp/result" || fail "missing scanner finding in full scan"
+grep -q 'merge-only.txt' "$tmp/result" || fail "missing merge-resolution finding in full scan"
+grep -q 'side-history-only.txt' "$tmp/result" || fail "missing non-first-parent history finding in full scan"
+
+# A separate branch's marker must be scanned even when it is not reachable
+# from the checked-out branch.
+git branch unrelated "$main_parent"
+git checkout -q unrelated
+printf '%s%s\n' CHECKTEST_ 987654321098 > unrelated-only.txt
+git add unrelated-only.txt
+git commit -qm 'branch-only fixture'
+git checkout -q main
+expect 1 bin/check --full
+grep -q 'unrelated-only.txt' "$tmp/result" || fail "full scan omitted other refs"
+
+git clone -q --depth=1 "file://$tmp/repo" "$tmp/shallow"
+cd "$tmp/shallow"
+expect 2 bin/check --full
+grep -q 'shallow or incomplete' "$tmp/result" || fail "shallow clone unexpectedly accepted"
+echo "bin/test-check: history coverage regressions passed"

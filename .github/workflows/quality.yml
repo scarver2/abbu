@@ -1,0 +1,97 @@
+# .github/workflows/quality.yml
+#
+# Runs bin/check: the same quality and security checks used locally.
+# Free tools only: Semgrep community rules (CLI, no login) and the gitleaks CLI.
+
+name: Quality
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never supersede a distinct push's before..after scan.
+  group: quality-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: bin/check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      SEMGREP_VERSION: 1.187.0
+
+    steps:
+      - name: Checkout
+        # actions/checkout v6.0.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Ruby
+        # ruby/setup-ruby v1.344.0
+        uses: ruby/setup-ruby@78c62f2208e480ce3d5ae4dfd9b9e181acf48b63
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+
+      - name: Verify resolved audit and coverage gem checksums
+        run: |
+          set -euo pipefail
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          for name in bundler-audit simplecov; do
+            version="$(bundle exec ruby -e 'print Gem.loaded_specs.fetch(ARGV.fetch(0)).version' "$name")"
+            [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+            metadata="$temp/$name.json"
+            curl --proto '=https' --proto-redir '=https' -fsSL "https://rubygems.org/api/v2/rubygems/$name/versions/$version.json" -o "$metadata"
+            expected="$(ruby -rjson -e 'print JSON.parse(File.read(ARGV.fetch(0))).fetch("sha")' "$metadata")"
+            [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+            cache="$(bundle exec ruby -e 'print Gem.loaded_specs.fetch(ARGV.fetch(0)).cache_file' "$name")"
+            if [[ -f "$cache" ]]; then
+              printf '%s  %s\n' "$expected" "$cache" | sha256sum --check --strict
+            else
+              archive="$temp/$name.gem"
+              curl --proto '=https' --proto-redir '=https' -fsSL "https://rubygems.org/downloads/$name-$version.gem" -o "$archive"
+              printf '%s  %s\n' "$expected" "$archive" | sha256sum --check --strict
+            fi
+            printf 'Verified upstream SHA-256 for %s %s: %s\n' "$name" "$version" "$expected"
+          done
+
+      - name: Install Semgrep
+        run: pipx install "semgrep==${SEMGREP_VERSION}"
+
+      - name: Install gitleaks
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          mkdir -p "${RUNNER_TEMP}/gitleaks"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/gitleaks" gitleaks
+          echo "${RUNNER_TEMP}/gitleaks" >> "${GITHUB_PATH}"
+
+      - name: Verify invalid scan base fails closed
+        run: |
+          rc=0
+          CHECK_BASE=0000000000000000000000000000000000000000 bin/check || rc=$?
+          test "$rc" -eq 2
+          rc=0
+          CHECK_BASE= bin/check || rc=$?
+          test "$rc" -eq 2
+
+      - name: Verify secret scan coverage in synthetic repositories
+        run: bin/test-check
+
+      - name: Run bin/check
+        env:
+          CHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bin/check
