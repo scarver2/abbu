@@ -22,9 +22,6 @@ id = "synthetic-history-regression"
 description = "Noncredential history test marker"
 regex = '''CHECKTEST_[0-9]{12}'''
 EOF
-export GITLEAKS_CONFIG="$tmp/gitleaks.toml"
-export CHECK_SKIP="rubocop bundler-audit semgrep"
-unset CHECK_BASE
 
 fail() {
   echo "bin/test-check: $*" >&2
@@ -34,7 +31,10 @@ fail() {
 expect() {
   local wanted="$1" rc=0
   shift
-  "$@" > "$tmp/result" 2>&1 || rc=$?
+  # Keep synthetic scanner settings out of fixture commits and their hooks.
+  env -u CHECK_BASE GITLEAKS_CONFIG="$tmp/gitleaks.toml" \
+    CHECK_SKIP="rubocop bundler-audit semgrep" \
+    "$@" > "$tmp/result" 2>&1 || rc=$?
   if [[ "$rc" != "$wanted" ]]; then
     cat "$tmp/result" >&2
     fail "expected exit $wanted, got $rc"
@@ -99,15 +99,29 @@ git checkout -q main
 expect 0 env CHECK_BASE="$main_parent" bin/check
 expect 0 bin/check --full
 
+# A marker introduced and removed on the side branch must still be scanned.
+# Delete the branch ref after merging so --all cannot mask --first-parent.
+git checkout -q side
+printf '%s%s\n' CHECKTEST_ 246813579024 > side-history-only.txt
+git add side-history-only.txt
+git commit -qm 'side history fixture'
+git rm -q side-history-only.txt
+git commit -qm 'remove side history fixture'
+git checkout -q main
 git merge --no-ff --no-commit side >/dev/null 2>&1
 printf '%s%s\n' CHECKTEST_ 123456789012 > merge-only.txt
 git add merge-only.txt
 git commit -qm 'merge resolution fixture'
+git branch -d side >/dev/null
 # Require a real scanner finding, not just an arbitrary tool error.
 expect 1 env CHECK_BASE="$main_parent" bin/check
-grep -q 'synthetic-history-regression' "$tmp/result" || fail "missing merge-resolution finding in range scan"
+grep -q 'synthetic-history-regression' "$tmp/result" || fail "missing scanner finding in range scan"
+grep -q 'merge-only.txt' "$tmp/result" || fail "missing merge-resolution finding in range scan"
+grep -q 'side-history-only.txt' "$tmp/result" || fail "missing non-first-parent history finding in range scan"
 expect 1 bin/check --full
-grep -q 'synthetic-history-regression' "$tmp/result" || fail "missing merge-resolution finding in full scan"
+grep -q 'synthetic-history-regression' "$tmp/result" || fail "missing scanner finding in full scan"
+grep -q 'merge-only.txt' "$tmp/result" || fail "missing merge-resolution finding in full scan"
+grep -q 'side-history-only.txt' "$tmp/result" || fail "missing non-first-parent history finding in full scan"
 
 # A separate branch's marker must be scanned even when it is not reachable
 # from the checked-out branch.
