@@ -43,6 +43,26 @@ jobs:
           ruby-version: "3.3"
           bundler-cache: true
 
+      - name: Verify resolved audit and coverage gem checksums
+        run: |
+          set -euo pipefail
+          for name in bundler-audit simplecov; do
+            version="$(bundle exec ruby -e 'print Gem.loaded_specs.fetch(ARGV.fetch(0)).version' "$name")"
+            [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+            expected="$(curl -fsSL "https://rubygems.org/api/v2/rubygems/$name/versions/$version.json" | ruby -rjson -e 'print JSON.parse(STDIN.read).fetch("sha")')"
+            [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+            cache="$(bundle exec ruby -e 'print Gem.loaded_specs.fetch(ARGV.fetch(0)).cache_file' "$name")"
+            if [[ -f "$cache" ]]; then
+              printf '%s  %s\n' "$expected" "$cache" | sha256sum --check --strict
+            else
+              archive="$(mktemp)"
+              curl -fsSL "https://rubygems.org/downloads/$name-$version.gem" -o "$archive"
+              printf '%s  %s\n' "$expected" "$archive" | sha256sum --check --strict
+              rm -f "$archive"
+            fi
+            printf 'Verified upstream SHA-256 for %s %s: %s\n' "$name" "$version" "$expected"
+          done
+
       - name: Install Semgrep
         run: pipx install "semgrep==${SEMGREP_VERSION}"
 
