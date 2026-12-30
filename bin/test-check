@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Regression for bin/check's history coverage; never uses real secrets.
+set -euo pipefail
+source_check="$(cd "$(dirname "$0")" && pwd)/check"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+git init -q -b main "$tmp/repo"
+cd "$tmp/repo"
+git config user.name "Synthetic test"
+git config user.email "synthetic@example.invalid"
+git config commit.gpgsign false
+mkdir -p bin .github
+cp "$source_check" bin/check
+chmod +x bin/check
+
+# A custom test-only pattern avoids depending on default credential rules.
+# Write the marker in pieces so the checked-in test contains no matched value.
+cat > "$tmp/gitleaks.toml" <<'EOF'
+title = "Synthetic history regression"
+[[rules]]
+id = "synthetic-history-regression"
+description = "Noncredential history test marker"
+regex = '''CHECKTEST_[0-9]{12}'''
+EOF
+export GITLEAKS_CONFIG="$tmp/gitleaks.toml"
+export CHECK_SKIP="rubocop bundler-audit semgrep"
+unset CHECK_BASE
+
+fail() {
+  echo "bin/test-check: $*" >&2
+  exit 1
+}
+
+expect() {
+  local wanted="$1" rc=0
+  shift
+  "$@" > "$tmp/result" 2>&1 || rc=$?
+  if [[ "$rc" != "$wanted" ]]; then
+    cat "$tmp/result" >&2
+    fail "expected exit $wanted, got $rc"
+  fi
+}
+
+expect 0 bash -c 'cd .github && ../bin/check --help'
+grep -q 'CHECK_BASE' "$tmp/result" || fail "relative help is empty"
+
+git add bin/check
+git commit -qm initial
+git branch side
+printf '%s\n' main > main.txt
+git add main.txt
+git commit -qm main
+main_parent="$(git rev-parse HEAD)"
+git checkout -q side
+printf '%s\n' side > side.txt
+git add side.txt
+git commit -qm side
+git checkout -q main
+expect 0 env CHECK_BASE="$main_parent" bin/check
+expect 0 bin/check --full
+
+git merge --no-ff --no-commit side >/dev/null 2>&1
+printf '%s%s\n' CHECKTEST_ 123456789012 > merge-only.txt
+git add merge-only.txt
+git commit -qm 'merge resolution fixture'
+# Require a real scanner finding, not just an arbitrary tool error.
+expect 1 env CHECK_BASE="$main_parent" bin/check
+grep -q 'synthetic-history-regression' "$tmp/result" || fail "missing merge-resolution finding in range scan"
+expect 1 bin/check --full
+grep -q 'synthetic-history-regression' "$tmp/result" || fail "missing merge-resolution finding in full scan"
+
+# A separate branch's marker must be scanned even when it is not reachable
+# from the checked-out branch.
+git branch unrelated "$main_parent"
+git checkout -q unrelated
+printf '%s%s\n' CHECKTEST_ 987654321098 > unrelated-only.txt
+git add unrelated-only.txt
+git commit -qm 'branch-only fixture'
+git checkout -q main
+expect 1 bin/check --full
+grep -q 'unrelated-only.txt' "$tmp/result" || fail "full scan omitted other refs"
+
+git clone -q --depth=1 "file://$tmp/repo" "$tmp/shallow"
+cd "$tmp/shallow"
+expect 2 bin/check --full
+grep -q 'shallow or incomplete' "$tmp/result" || fail "shallow clone unexpectedly accepted"
+echo "bin/test-check: history coverage regressions passed"

@@ -14,8 +14,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: quality-${{ github.ref }}
-  cancel-in-progress: true
+  # Never supersede a distinct push's before..after scan.
+  group: quality-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -54,6 +55,18 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/gitleaks"
           tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/gitleaks" gitleaks
           echo "${RUNNER_TEMP}/gitleaks" >> "${GITHUB_PATH}"
+
+      - name: Verify invalid scan base fails closed
+        run: |
+          rc=0
+          CHECK_BASE=0000000000000000000000000000000000000000 bin/check || rc=$?
+          test "$rc" -eq 2
+          rc=0
+          CHECK_BASE= bin/check || rc=$?
+          test "$rc" -eq 2
+
+      - name: Verify secret scan coverage in synthetic repositories
+        run: bin/test-check
 
       - name: Run bin/check
         env:

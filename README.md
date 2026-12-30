@@ -3,9 +3,10 @@
 # abbu
 
 Read-only Apple Contacts toolkit for `.abbu` archives and opt-in live macOS stores.
-Development version 0.18.0 adds an optional read-only MCP adapter alongside streaming,
-bounded snapshot-history observations,
-portable SQLite, merge previews, snapshot comparison, iCalendar, machine JSON, and queries.
+Development version 0.19.0 adds evidence-backed AddressBook-v22 contact-date parsing
+alongside live-store compatibility fixes. Version 0.18.0 added an optional read-only MCP
+adapter, streaming, bounded snapshot-history observations, portable SQLite, merge
+previews, snapshot comparison, iCalendar, machine JSON, and queries.
 The public API remains pre-1.0.
 
 ## Features
@@ -503,7 +504,7 @@ late errors, including embedded-photo failures. See [streaming limits and benchm
 
 ## Ruby Compatibility
 
-`abbu` supports Ruby 3.3 and newer. CI exercises Ruby 3.3, 3.4, and 4.0;
+`abbu` supports Ruby 3.3 and newer. CI exercises Ruby 3.3, 3.4, 4.0, and 4.1.0;
 Ruby 3.3 is the compatibility floor and designated lint/tooling job.
 
 ## Development

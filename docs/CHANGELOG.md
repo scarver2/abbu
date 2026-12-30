@@ -11,6 +11,37 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Development version 0.19.0 is being prepared; no release tag or publication is implied.
+
+### Changed — Ruby compatibility
+
+- Added Ruby 4.1.0 to CI alongside Ruby 3.3, 3.4, and 4.0. Ruby 3.3 remains the minimum.
+
+### Added — v22 contact dates
+
+- Labelled dates in the observed v22 `ZABCDCONTACTDATE` table (anniversaries and custom
+  labels) populate `Contact#dates` and `Contact#anniversary`, keeping the exact Apple
+  label as `raw_label`. Year `1604` is reported as `year: nil`.
+
+### Fixed — live AddressBook-v22 schema drift
+
+- `Abbu.open_live` and `abbu --live` no longer crash with `no such column: ZSERVICENAME`
+  on current macOS stores. Messaging services read `ZSERVICE` when `ZSERVICENAME` is absent.
+- Contact records are selected by resolving `ABCDContact` and its sub-entities from
+  `Z_PRIMARYKEY` instead of `Z_ENT != 15`, so non-card rows (for example `ABCDInfo`)
+  are no longer returned as nameless contacts. Stores without that table keep the old filter.
+- Group memberships resolve the entity-numbered `Z_<n>PARENTGROUPS` join and `ZNAME`
+  group names when `Z_ABCDCONTACTGROUP` is absent.
+- Birthdays fall back to `ZABCDRECORD.ZBIRTHDAY`/`ZBIRTHDAYYEAR`, with year `1604`
+  reported as `year: nil`.
+
+### Changed
+
+- A present optional SQLite table that lacks a column ABBU reads now records one
+  `missing_optional_data` diagnostic (`context[:columns]` names the columns) and yields
+  empty values, instead of raising `SQLite3::SQLException`. Strict mode raises
+  `Abbu::ParseError`.
+
 ### Release Tooling
 
 - Browser-initiated GitHub releases accept an exact approved version and commit,
