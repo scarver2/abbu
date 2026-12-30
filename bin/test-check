@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression for bin/check's history coverage; never uses real secrets.
+# Regressions for bin/check toolchain selection and history coverage; never uses real secrets.
 set -euo pipefail
 source_check="$(cd "$(dirname "$0")" && pwd)/check"
 tmp="$(mktemp -d)"
@@ -43,6 +43,46 @@ expect() {
 
 expect 0 bash -c 'cd .github && ../bin/check --help'
 grep -q 'CHECK_BASE' "$tmp/result" || fail "relative help is empty"
+
+# Simulate a local shell with mise available but not activated, then hosted
+# CI and a shell without mise. Stub only the Ruby tools; no network/install.
+mkdir -p "$tmp/fake-bin" "$tmp/fake-mise"
+for command in bash git dirname; do
+  ln -s "$(command -v "$command")" "$tmp/fake-bin/$command"
+done
+cat > "$tmp/fake-bin/bundle" <<'EOF'
+#!/usr/bin/env bash
+printf 'bundle %s\n' "$*" >> "$TOOLCHAIN_LOG"
+if [[ "${FAIL_RUBOCOP:-}" == true && "$*" == 'exec rubocop' ]]; then
+  exit 1
+fi
+EOF
+cat > "$tmp/fake-mise/mise" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1" == exec && "$2" == -- ]] || exit 99
+shift 2
+printf 'mise %s\n' "$*" >> "$TOOLCHAIN_LOG"
+exec "$@"
+EOF
+chmod +x "$tmp/fake-bin/bundle" "$tmp/fake-mise/mise"
+export TOOLCHAIN_LOG="$tmp/toolchain.log"
+with_mise="$tmp/fake-mise:$tmp/fake-bin"
+: > "$TOOLCHAIN_LOG"
+expect 0 env PATH="$with_mise" GITHUB_ACTIONS=false FAIL_RUBOCOP=false CHECK_SKIP="semgrep gitleaks" bin/check --full
+expected=$'mise bundle exec rubocop\nbundle exec rubocop\nmise bundle exec bundler-audit check --update\nbundle exec bundler-audit check --update'
+[[ "$(cat "$TOOLCHAIN_LOG")" == "$expected" ]] || fail "local Ruby checks did not use mise"
+: > "$TOOLCHAIN_LOG"
+expect 1 env PATH="$with_mise" GITHUB_ACTIONS=false FAIL_RUBOCOP=true CHECK_SKIP="semgrep gitleaks" bin/check --full
+[[ "$(cat "$TOOLCHAIN_LOG")" == "$expected" ]] || fail "local lint failure prevented audit"
+grep -q 'bin/check: failed: rubocop$' "$tmp/result" || fail "local failure not aggregated"
+expected=$'bundle exec rubocop\nbundle exec bundler-audit check --update'
+: > "$TOOLCHAIN_LOG"
+expect 0 env PATH="$with_mise" GITHUB_ACTIONS=true FAIL_RUBOCOP=false CHECK_SKIP="semgrep gitleaks" bin/check --full
+[[ "$(cat "$TOOLCHAIN_LOG")" == "$expected" ]] || fail "hosted CI did not preserve selected Ruby"
+: > "$TOOLCHAIN_LOG"
+expect 0 env PATH="$tmp/fake-bin" GITHUB_ACTIONS=false FAIL_RUBOCOP=false CHECK_SKIP="semgrep gitleaks" bin/check --full
+[[ "$(cat "$TOOLCHAIN_LOG")" == "$expected" ]] || fail "shell without mise did not use bundle"
+echo "bin/test-check: toolchain selection regressions passed"
 
 git add bin/check
 git commit -qm initial

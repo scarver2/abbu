@@ -66,8 +66,18 @@ need() {
   return 127
 }
 
-check_rubocop() { bundle exec rubocop; }
-check_bundler_audit() { bundle exec bundler-audit check --update; }
+# Match bin/lint's local toolchain selection, but keep the Ruby explicitly
+# provisioned by ruby/setup-ruby in hosted CI.
+run_bundle() {
+  if [[ "${GITHUB_ACTIONS:-}" != true ]] && command -v mise >/dev/null 2>&1; then
+    mise exec -- bundle "$@"
+  else
+    bundle "$@"
+  fi
+}
+
+check_rubocop() { run_bundle exec rubocop; }
+check_bundler_audit() { run_bundle exec bundler-audit check --update; }
 check_brakeman() { bundle exec brakeman --no-pager --quiet --exit-on-warn --exit-on-error; }
 
 check_semgrep() {
