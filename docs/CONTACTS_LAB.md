@@ -43,7 +43,7 @@ address book, connect a service, or attach an existing library.
 
 Use the powered-off guest's Data volume only. Verify the backing disk and
 partition mapping on each attach. Copy synthetic inputs to /Users/Shared in a
-working clone. Extract only named exports from guest Documents on a read-only
+working clone. Extract only named exports from guest Documents or Shared on a read-only
 mount. Unmount and detach before boot. Keep originals private and use fresh
 disposable analysis copies, including SQLite sidecars. Never commit a raw
 archive, VM, log, account identifier or machine-specific path.
