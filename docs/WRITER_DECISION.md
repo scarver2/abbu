@@ -82,6 +82,8 @@ writer, no import automation, no mutation API and no new format claims. Issue
 #46 can close on the explicitly allowed no-writer outcome; new evidence should
 open a new scoped proposal rather than silently reversing this boundary.
 
+See the [isolated Contacts laboratory](CONTACTS_LAB.md) for the #85 reset test.
+
 Return to [README](../README.md), [roadmap](TODO.md), or [format evidence](ABBU.md).
 
 —

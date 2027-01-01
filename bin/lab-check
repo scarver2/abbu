@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# bin/lab-check
+set -euo pipefail
+
+# Check the local Parallels configuration only. Never launch Contacts.
+if [[ $# != 1 || "$1" != /*.macvm || ! -f "$1/config.pvs" ]]; then
+  echo "Usage: bin/lab-check /absolute/path/to/disposable.macvm" >&2
+  exit 2
+fi
+
+check() {
+  local expression=$1 label=$2
+  if [[ $(xmllint --nonet --xpath "boolean($expression)" "$config" 2>/dev/null) != true ]]; then
+    echo "STOP: $label failed or unavailable." >&2
+    exit 1
+  fi
+}
+
+config="$1/config.pvs"
+check "count(//IsolatedVm)=1 and //IsolatedVm='1'" "host isolation requirement"
+check "count(//Hardware)=1 and count(//NetworkAdapter)=0" "no network adapter requirement"
+for flag in HostSharing/Enabled GuestSharing/Enabled HostSharing/SharedCloud SharedProfile/Enabled \
+  SharedApplications/FromWinToMac SharedApplications/FromMacToWin SharedVolumes/Enabled \
+  ClipboardSync/Enabled LocationProvider/Enabled SharedCamera/Enabled; do
+  check "count(//$flag)=1 and //$flag='0'" "$flag"
+done
+echo "Host configuration checks passed. Verify guest accounts, network, mounts and empty Contacts separately."
