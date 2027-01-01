@@ -11,6 +11,9 @@ presents as a single file). This means you can inspect the contents with `ls` or
 
 ## Evidence Standard
 
+See the [build-specific Apple fixture report](CONTACTS_EVIDENCE.md) for the
+empty date table, embedded PNG and SQLite write-ahead log observations.
+
 Apple does not publish a stable specification for every internal Contacts
 archive schema represented by `.abbu` bundles. This document therefore
 distinguishes observed repository-fixture behavior from documented Apple APIs

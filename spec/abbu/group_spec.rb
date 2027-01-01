@@ -94,7 +94,7 @@ RSpec.describe Abbu::Group do
     expect(store.groups_for(store.contacts.first)).to eq([group])
     expect(store.groups).to equal(store.groups)
     expect(group.include?(Abbu.open(fixture).contacts.first)).to be(false)
-    expect(SQLite3::Database).to have_received(:new).with(group.source[:path], readonly: true)
+    expect(SQLite3::Database).to have_received(:new).with(group.source[:path], readonly: true).twice
   end
 
   it 'retains distinct contacts and query order within a shared group' do

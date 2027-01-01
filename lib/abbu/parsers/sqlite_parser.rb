@@ -36,7 +36,7 @@ module Abbu
 
       attr_reader :diagnostics
 
-      def initialize(db_paths, root_path: nil, readonly: false, diagnostics: nil, strict: false)
+      def initialize(db_paths, root_path: nil, readonly: true, diagnostics: nil, strict: false)
         @db_paths = Array(db_paths)
         @readonly = readonly
         @root_path = root_path
@@ -166,6 +166,8 @@ module Abbu
       end
 
       def dates_for(db, record_id)
+        return [] if schema(db).empty_v22_components?
+
         columns = %w[ZYEAR ZMONTH ZDAY ZLABEL]
         optional_rows(db, record_id, 'ZABCDDATECOMPONENTS', 'ZOWNER', columns).map { |row| date_from(row) }
       end

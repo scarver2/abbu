@@ -102,6 +102,16 @@ RSpec.describe Abbu::Parsers::SqliteParser do
       end
     end
 
+    it 'reads labelled dates strictly when the observed v22 component table is empty' do
+      with_store(:v22_observed) do |dir, path|
+        SQLite3::Database.new(path) { |db| db.execute('DELETE FROM ZABCDDATECOMPONENTS') }
+        archive = Abbu.open(dir, strict: true)
+
+        expect(archive.contacts.first.anniversary).to include(year: 2015, month: 6, day: 20)
+        expect(archive.diagnostics).to be_empty
+      end
+    end
+
     it 'records one diagnostic for date components without owner or label columns' do
       with_store(:v22_observed) do |dir, _db_path|
         store = Abbu.open_live(dir)
