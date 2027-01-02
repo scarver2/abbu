@@ -47,7 +47,7 @@ module Abbu
     private
 
     def inspect_database(db_path)
-      db = SQLite3::Database.new(db_path.to_s)
+      db = SQLite3::Database.new(db_path.to_s, readonly: true)
       table_names = user_table_names(db)
       tables = table_names.map { |table_name| inspect_table(db, table_name) }
       source = Utils::SourceDescriptor.new(db_path, root_path: @root_path).to_h

@@ -15,7 +15,7 @@ Development version 0.19.0 is being prepared; no release tag or publication is i
 
 ### Fixed — Apple archive reads
 
-- Open archive databases read-only to avoid applying a pending write-ahead log
+- Open archive databases read-only for contacts and schema reports to avoid applying a pending write-ahead log
   to the input database on close. SQLite may still use shared memory files.
 - Accept the [observed empty date component table](CONTACTS_EVIDENCE.md) in
   strict mode while preserving diagnostics for unsupported populated rows.
