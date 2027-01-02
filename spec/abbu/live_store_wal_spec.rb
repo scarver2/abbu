@@ -28,6 +28,35 @@ RSpec.describe Abbu::LiveStore do
     end
   end
 
+  it 'inspects a schema committed in the WAL without checkpointing the archive' do
+    with_wal_store do |directory, writer, path|
+      writer.execute('CREATE TABLE SYNTHETIC_ONLY (id INTEGER)')
+      Dir.mktmpdir do |copy|
+        FileUtils.cp(Dir.glob("#{directory}/*"), copy)
+        snapshot = File.join(copy, File.basename(path))
+        before = database_digest(snapshot)
+
+        report = Abbu.open(copy).schema_report
+        expect(report.fetch(:databases).first.fetch(:unknown_tables)).to include('SYNTHETIC_ONLY')
+        expect(database_digest(snapshot)).to eq(before)
+      end
+    end
+  end
+
+  it 'preserves the database and WAL when materializing an offline archive without a writer' do
+    with_wal_store do |directory, writer, path|
+      writer.execute("UPDATE ZABCDRECORD SET ZFIRSTNAME = 'Archived' WHERE Z_PK = 1")
+      Dir.mktmpdir do |copy|
+        FileUtils.cp(Dir.glob("#{directory}/*"), copy)
+        snapshot = File.join(copy, File.basename(path))
+        before = database_digest(snapshot)
+
+        expect(Abbu.open(copy).contacts.first.first_name).to eq('Archived')
+        expect(database_digest(snapshot)).to eq(before)
+      end
+    end
+  end
+
   it 'hides an in-flight write transaction and exposes its commit only to a fresh store' do
     with_wal_store do |directory, writer, _path|
       writer.execute('BEGIN IMMEDIATE')

@@ -102,6 +102,32 @@ RSpec.describe Abbu::Parsers::SqliteParser do
       end
     end
 
+    it 'reads labelled dates strictly when the observed v22 component table is empty' do
+      with_store(:v22_observed) do |dir, path|
+        SQLite3::Database.new(path) { |db| db.execute('DELETE FROM ZABCDDATECOMPONENTS') }
+        archive = Abbu.open(dir, strict: true)
+
+        expect(archive.contacts.first.anniversary).to include(year: 2015, month: 6, day: 20)
+        expect(archive.diagnostics).to be_empty
+      end
+    end
+
+    it 'leaves the prefixed Contacts 14 thumbnail unresolved when the full image is absent' do
+      with_store(:v22_thumbnail) do |dir, path|
+        before = Digest::SHA256.file(path).hexdigest
+        SQLite3::Database.new(path, readonly: true) do |db|
+          full, thumbnail = db.get_first_row('SELECT ZIMAGEDATA, ZTHUMBNAILIMAGEDATA FROM ZABCDRECORD WHERE Z_PK = 1')
+          expect(full).to be_nil
+          expect(thumbnail).to eq("\x01".b + LabImage.blue_square)
+        end
+
+        contacts = Abbu.open(dir, strict: true).contacts
+        expect(contacts.map(&:full_name)).to eq(['Ada Example', 'Bea Sample'])
+        expect(contacts.map(&:image_path)).to eq([nil, nil])
+        expect(Digest::SHA256.file(path).hexdigest).to eq(before)
+      end
+    end
+
     it 'records one diagnostic for date components without owner or label columns' do
       with_store(:v22_observed) do |dir, _db_path|
         store = Abbu.open_live(dir)

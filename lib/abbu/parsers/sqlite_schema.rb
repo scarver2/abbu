@@ -28,6 +28,18 @@ module Abbu
         columns(table).include?(column)
       end
 
+      # Contacts 14.0 (2695.500.71) exported this empty table alongside
+      # ZABCDCONTACTDATE. Populated components still require a diagnostic.
+      def empty_v22_components?
+        return @empty_v22_components if defined?(@empty_v22_components)
+
+        expected = %w[Z_PK Z_ENT Z_OPT ZDAY ZERA ZIOSLEGACYIDENTIFIER ZISLEAPMONTH
+                      ZMONTH ZYEAR ZCONTACT Z22_CONTACT ZCALENDARIDENTIFIER ZUNIQUEID]
+        @empty_v22_components = columns('ZABCDDATECOMPONENTS') == expected &&
+                                table?('ZABCDCONTACTDATE') &&
+                                @db.get_first_value('SELECT 1 FROM ZABCDDATECOMPONENTS LIMIT 1').nil?
+      end
+
       # Returns the SQL predicate and bind values selecting contact records.
       # Z_PRIMARYKEY names each entity; contacts are ABCDContact and its
       # sub-entities. Databases without that evidence keep the legacy filter.
