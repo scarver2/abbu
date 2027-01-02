@@ -3,6 +3,8 @@
 
 require 'sqlite3'
 
+require_relative '../../script/lab_image'
+
 # Deterministic synthetic Contacts databases for two observed schema layouts.
 #
 # :legacy mirrors the layout the parser was first written against: contacts
@@ -58,6 +60,16 @@ module SchemaLayoutFixtures
                       [24, 'ABCDInfo', 17], [25, 'CNCDContainer', 17]])
     create_v22_tables(db)
     seed_v22(db)
+  end
+
+  # Synthetic subset of the Contacts 14.0 (2695.500.71) lab observation.
+  def self.build_v22_thumbnail(db)
+    build_v22_observed(db)
+    db.execute('DELETE FROM ZABCDDATECOMPONENTS')
+    db.execute('ALTER TABLE ZABCDRECORD ADD COLUMN ZIMAGEDATA BLOB')
+    db.execute('ALTER TABLE ZABCDRECORD ADD COLUMN ZTHUMBNAILIMAGEDATA BLOB')
+    thumbnail = SQLite3::Blob.new("\x01".b + LabImage.blue_square)
+    db.execute('UPDATE ZABCDRECORD SET ZTHUMBNAILIMAGEDATA = ? WHERE Z_PK = 1', [thumbnail])
   end
 
   def self.create_v22_tables(db) # rubocop:disable Metrics/MethodLength

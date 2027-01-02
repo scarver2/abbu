@@ -2,22 +2,10 @@
 # frozen_string_literal: true
 
 require 'base64'
-require 'zlib'
-
-# Flat blue RGB square. Build it without a camera, metadata or an image library.
-def chunk(kind, bytes)
-  [bytes.bytesize].pack('N') + kind + bytes + [Zlib.crc32(kind + bytes)].pack('N')
-end
-
-def blue_square
-  header = [64, 64, 8, 2, 0, 0, 0].pack('NNC5')
-  pixels = ("\x00".b + ("\x20\x80\xff".b * 64)) * 64
-  "\x89PNG\r\n\x1a\n".b + chunk('IHDR', header) +
-    chunk('IDAT', Zlib.deflate(pixels)) + chunk('IEND', '')
-end
+require_relative 'lab_image'
 
 def photo
-  Base64.strict_encode64(blue_square).scan(/.{1,60}/).join("\n ")
+  Base64.strict_encode64(LabImage.blue_square).scan(/.{1,60}/).join("\n ")
 end
 
 cards = <<~VCARD

@@ -60,6 +60,11 @@ ZIMAGEDATA was null and neither card had a resolved image path. This observation
 does not justify treating every thumbnail as an original or stripping a byte
 from other samples. Strict parsing alone cannot certify preservation.
 
+The synthetic `:v22_thumbnail` case in `spec/support/schema_layout_fixtures.rb`
+shares the seed generator’s blue square. Its strict read regression covers
+both the prefixed blob and the unpictured contact, including the current
+absence of a resolved path. No Apple database or exported photo is required.
+
 See the [import experiments](CONTACTS_IMPORTS.md).
 
 —
